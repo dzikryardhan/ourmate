@@ -1,3 +1,7 @@
+import {adventure} from './adventure.mjs';
+import art from './island.txt';
+import gameScript from './game.txt';
+import gameStyle from './style.txt';
 import page from './index.html';
 import englishPage from './index-en.html';
 import icon from './icon.txt';
@@ -7,12 +11,14 @@ const hash=async t=>hex(await crypto.subtle.digest('SHA-256',enc.encode(t)));
 async function derive(p,s){const key=await crypto.subtle.importKey('raw',enc.encode(p),'PBKDF2',false,['deriveBits']);return hex(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:enc.encode(s),iterations:100000},key,256))}
 export default {async fetch(req,env){try{
 const u=new URL(req.url),p=u.pathname,m=req.method;
+if(p==='/game.js'||p==='/game.css')return new Response(p.endsWith('.js')?gameScript:gameStyle,{headers:{'Content-Type':p.endsWith('.js')?'application/javascript;charset=utf-8':'text/css;charset=utf-8','Cache-Control':'no-cache'}});
+if(p==='/island.webp')return new Response(Uint8Array.from(atob(art),c=>c.charCodeAt(0)),{headers:{'Content-Type':'image/webp','Cache-Control':'public,max-age=86400'}});
 if(p==='/icon.webp')return new Response(Uint8Array.from(atob(icon.trim()),c=>c.charCodeAt(0)),{headers:{'Content-Type':'image/webp'}});
 if(p==='/'&&m==='GET')return new Response((u.searchParams.has('lang')?u.searchParams.get('lang')==='en':/(?:^|; )ourmate_lang=en(?:;|$)/.test(req.headers.get('Cookie')||''))?englishPage:page,{headers:{'Cache-Control':'private, no-store','Vary':'Cookie','Content-Type':'text/html;charset=utf-8','X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin','Permissions-Policy':'microphone=(self), camera=()'}});
 if(!p.startsWith('/api/'))return json({},404);
 if(!['GET','POST'].includes(m)||m==='POST'&&req.headers.get('Origin')!==u.origin)return json({error:'Permintaan tidak valid.'},403);
 const query=(sql,...v)=>env.DB.prepare(sql).bind(...v);
-let b={};if(m==='POST'){const raw=await req.text();if(raw.length>30000)return json({error:'Teks terlalu panjang.'},413);try{b=JSON.parse(raw)}catch{return json({},400)}}
+let b={};if(m==='POST'&&p!=='/api/hear'){const raw=await req.text();if(raw.length>30000)return json({error:'Teks terlalu panjang.'},413);try{b=JSON.parse(raw)}catch{return json({},400)}}
 async function quota(id,max){let key=id+':'+Math.floor(Date.now()/3600000);let r=await query('INSERT INTO usage(bucket,n) VALUES(?,1) ON CONFLICT(bucket) DO UPDATE SET n=n+1 RETURNING n',key).first();return r.n<=max}
 const token=(req.headers.get('Cookie')||'').match(/(?:^|; )om=([a-f0-9-]+)/)?.[1]||'';
 const digest=await hash(token),me=token&&await query('SELECT users.id,users.name FROM sessions JOIN users ON users.id=sessions.uid WHERE token=? AND expires>?',digest,Date.now()).first();
@@ -24,6 +30,24 @@ if(p.endsWith('register')){let s=crypto.randomUUID(),name=String(b.name||'').tri
 const user=await query('SELECT * FROM users WHERE email=?',email).first();if(!user||await derive(pw,user.salt)!==user.secret)return json({error:'Email atau kata sandi salah.'},401);
 let t=crypto.randomUUID()+crypto.randomUUID();await query('INSERT INTO sessions VALUES(?,?,?)',await hash(t),user.id,Date.now()+2592000000).run();return json({name:user.name,id:user.id},200,{'Set-Cookie':'om='+t+'; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=2592000'})}
 if(!me)return json({error:'Masuk dulu untuk menggunakan fitur ini.'},401);
+if(p==='/api/hear'&&m==='POST'){
+ if(!await quota('voice:'+me.id,90))return json({error:'Voice limit reached.'},429);
+ const reader=req.body?.getReader();if(!reader)return json({},400);
+ let size=0,chunks=[];while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>1800000){await reader.cancel();return json({error:'Recording too long.'},413)}chunks.push(value)}
+ if(!size)return json({},400);const bytes=new Uint8Array(size);let offset=0;for(const part of chunks){bytes.set(part,offset);offset+=part.length}
+ const result=await env.AI.run('@cf/openai/whisper',{audio:Array.from(bytes)});return json({text:result.text||''})
+}
+if(p==='/api/mate'&&m==='POST'){
+ if(!await quota('mate:'+me.id,100))return json({error:'Voice practice limit reached.'},429);
+ const turns=(Array.isArray(b.turns)?b.turns:[]).slice(-24).filter(x=>x&&['user','assistant'].includes(x.role)).map(x=>({role:x.role,content:String(x.content||'').slice(0,1000)}));
+ if(!turns.some(x=>x.role==='user'))return json({error:'Speak first.'},400);
+ const name=String(b.name||'Your Mate').slice(0,32),review=b.mode==='review',lang=b.locale==='en'?'English':'Indonesian';
+ const instruction=review?'Evaluate only the learner messages as English practice. Write in '+lang+'. Use this format: Score: N/100, then one strength, then up to three actual learner quotations with corrections and a short explanation. Give a sample English improvement and next practice. Assess meaning, grammar and vocabulary equally. An understandable response with one tense error can still be strong. Only label demonstrable errors as mistakes; keep stylistic alternatives separate. Never penalize a grammatical question for asking about English itself. If no error is apparent say so. If there is little evidence say the estimate is provisional. Never score accent or pronunciation from text.': 'You are a friendly English conversation tutor named '+name+'. Respond directly to the latest question or remark, briefly model a natural English expression and invite a reply. Use easy conversational English, maximum three sentences. Topic: '+String(b.topic||'Everyday life').slice(0,80);
+ const messages=review?[{role:'system',content:instruction},{role:'user',content:JSON.stringify(turns.filter(x=>x.role==='user').map(x=>x.content))}]:[{role:'system',content:instruction},...turns];
+ const result=await env.AI.run('@cf/meta/llama-3.1-8b-instruct-fast',{messages,max_tokens:review?480:140});const text=result.response||result.choices?.[0]?.message?.content;if(typeof text!=='string'||!text.trim())return json({error:'Please retry.'},503);
+ return json({text})
+}
+if(['/api/game','/api/study','/api/daily','/api/quest','/api/handle','/api/ranking','/api/member','/api/friends','/api/dm','/api/questions','/api/replies'].includes(p))return await adventure({p,m,b,u,me,query,env,quota,json});
 if(p==='/api/logout'&&m==='POST'){await query('DELETE FROM sessions WHERE token=?',digest).run();return json({},200,{'Set-Cookie':'om=; Path=/; Secure; HttpOnly; Max-Age=0'})}
 if(p==='/api/state'){if(m==='GET')return json(Object.fromEntries((await query('SELECT k,v FROM items WHERE uid=?',me.id).all()).results.map(r=>[r.k,JSON.parse(r.v)])));
 if(!/^[\w:.-]{1,90}$/.test(b.key)||JSON.stringify(b.value??null).length>2000)return json({},400);
