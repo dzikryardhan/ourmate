@@ -1,0 +1,7 @@
+CREATE TABLE users(id TEXT PRIMARY KEY,name TEXT NOT NULL,email TEXT UNIQUE NOT NULL,secret TEXT NOT NULL,salt TEXT NOT NULL);
+CREATE TABLE sessions(token TEXT PRIMARY KEY,uid TEXT NOT NULL,expires INTEGER NOT NULL);
+CREATE TABLE items(uid TEXT,k TEXT,v TEXT,PRIMARY KEY(uid,k));
+CREATE TABLE messages(id INTEGER PRIMARY KEY,topic TEXT,uid TEXT,name TEXT,body TEXT,created INTEGER);
+CREATE INDEX messages_topic ON messages(topic,id);
+CREATE TABLE usage(bucket TEXT PRIMARY KEY,n INTEGER);
+CREATE TABLE calls(id TEXT PRIMARY KEY,owner TEXT,guest TEXT,topic TEXT,offer TEXT,answer TEXT,expires INTEGER);
