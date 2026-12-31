@@ -3,12 +3,12 @@ import json
 import re
 root=Path(__file__).resolve().parent
 content=root/'content'
-template=(content/'template.html').read_text()
-dictionary=dict(line.split('|',1) for line in (content/'en.tsv').read_text().splitlines() if line)
+template=(content/'template.html').read_text(encoding='utf-8')
+dictionary=dict(line.split('|',1) for line in (content/'en.tsv').read_text(encoding='utf-8').splitlines() if line)
 pattern=re.compile('|'.join(map(re.escape, sorted(dictionary,key=len,reverse=True))))
 paths=['Bahasa Inggris umum','Percakapan sehari-hari','Akademik','Karier','TOEFL ITP','TOEFL iBT','IELTS']
 groups=[]
-for line in (content/'skills.tsv').read_text().splitlines():
+for line in (content/'skills.tsv').read_text(encoding='utf-8').splitlines():
     if line.startswith('#'):
         groups.append([])
     elif line:
@@ -37,4 +37,4 @@ for lang in ['id','en']:
         errors={'Permintaan tidak valid.': 'Invalid request.', 'Teks terlalu panjang.': 'This text is too long.', 'Coba lagi satu jam lagi.': 'Please try again in an hour.', 'Periksa email dan kata sandi (minimal 8 karakter).': 'Check your email and password (at least 8 characters).', 'Isi namamu.': 'Enter your name.', 'Email sudah terdaftar.': 'This email is already registered.', 'Email atau kata sandi salah.': 'Incorrect email or password.', 'Masuk dulu untuk menggunakan fitur ini.': 'Sign in to use this feature.', 'Pesan kosong atau batas pesan tercapai.': 'Your message is empty or the message limit has been reached.', 'Input kosong atau batas latihan tercapai.': 'Enter some text or try again after the practice limit resets.', 'Batas panggilan tercapai.': 'The call limit has been reached.', 'Undangan berakhir.': 'This invitation has expired.', 'Layanan belum dapat merespons. Coba lagi.': 'The service is unavailable. Please try again.'}
         page=page.replace("throw Error(j.error||","throw Error(("+json.dumps(errors)+")[j.error]||j.error||")
     out=root/'public'/('index-en.html' if en else 'index.html')
-    out.write_text(page)
+    out.write_text(page, encoding='utf-8')
